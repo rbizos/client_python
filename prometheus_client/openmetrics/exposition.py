@@ -231,12 +231,13 @@ def _format_simple_samples_2_0(metric, family_name, escaping):
     return ''.join(_format_sample_2_0(family_name, s, escaping) for s in metric.samples)
 
 
-def _format_sample_2_0(family_name, sample, escaping):
-    """Formats a sample as ``name{labels} value [timestamp]``, named after its family as OpenMetrics 2.0 requires."""
+def _format_sample_2_0(family_name, sample, escaping, start_timestamp=None, exemplar=''):
     line = f'{_format_name_and_labels_2_0(family_name, sample.labels, escaping)} {floatToGoString(sample.value)}'
     if sample.timestamp is not None:
         line += f' {sample.timestamp}'
-    return line + '\n'
+    if start_timestamp is not None:
+        line += f' st@{start_timestamp}'
+    return line + exemplar + '\n'
 
 
 def _format_name_and_labels_2_0(name, labels, escaping):
@@ -254,7 +255,23 @@ def _format_name_and_labels_2_0(name, labels, escaping):
 
 
 def _format_counter_2_0(metric, family_name, escaping):
-    raise NotImplementedError('OpenMetrics 2.0 does not support counter metrics yet')
+    created_name = metric.name + '_created'
+    start_timestamps = {
+        frozenset(sample.labels.items()): sample.value
+        for sample in metric.samples if sample.name == created_name
+    }
+    output = []
+    for sample in metric.samples:
+        if sample.name == created_name:
+            continue
+        if sample.name != family_name:
+            raise ValueError(f'Unexpected counter sample name {sample.name!r} in {family_name!r}')
+        exemplar = ''
+        if sample.exemplar is not None and sample.exemplar.timestamp is not None:
+            exemplar = _compose_exemplar_string(metric, sample, sample.exemplar)
+        start_timestamp = start_timestamps.get(frozenset(sample.labels.items()))
+        output.append(_format_sample_2_0(family_name, sample, escaping, start_timestamp, exemplar))
+    return ''.join(output)
 
 
 def _format_summary_2_0(metric, family_name, escaping):

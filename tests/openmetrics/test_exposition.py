@@ -8,8 +8,9 @@ from prometheus_client import (
     CollectorRegistry, Counter, Enum, Gauge, Histogram, Info, Metric, Summary,
 )
 from prometheus_client.core import (
-    BucketSpan, Exemplar, GaugeHistogramMetricFamily, GaugeMetricFamily,
-    HistogramMetricFamily, NativeHistogram, Timestamp, UnknownMetricFamily,
+    BucketSpan, CounterMetricFamily, Exemplar, GaugeHistogramMetricFamily,
+    GaugeMetricFamily, HistogramMetricFamily, NativeHistogram, Timestamp,
+    UnknownMetricFamily,
 )
 from prometheus_client.openmetrics.exposition import (
     _generate_latest_2_0, ALLOWUTF8, DOTS, escape_label_name,
@@ -540,6 +541,32 @@ class TestGenerateText20(unittest.TestCase):
                 return [metric_family]
 
         self.registry.register(CustomCollector())
+
+    def test_counter_start_timestamps(self) -> None:
+        c = CounterMetricFamily('requests_total', 'Requests', labels=['method'])
+        c.add_metric(['GET'], 4, created=1520430000.123)
+        c.add_metric(['POST'], 2, created=0)
+        c.add_metric(['PUT'], 1)
+        self.custom_collector(c)
+        self.assertEqual(b"""# TYPE requests_total counter
+# HELP requests_total Requests
+requests_total{method="GET"} 4.0 st@1520430000.123
+requests_total{method="POST"} 2.0 st@0
+requests_total{method="PUT"} 1.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_counter_exemplars(self) -> None:
+        c = CounterMetricFamily('requests', 'Requests', labels=['method'])
+        c.add_metric(['GET'], 4, created=100, timestamp=123, exemplar=Exemplar({'trace_id': 'abc'}, 3, 120))
+        c.add_metric(['POST'], 2, exemplar=Exemplar({'trace_id': 'xyz'}, 1))
+        self.custom_collector(c)
+        self.assertEqual(b"""# TYPE requests_total counter
+# HELP requests_total Requests
+requests_total{method="GET"} 4.0 123 st@100 # {trace_id="abc"} 3.0 120
+requests_total{method="POST"} 2.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
 
     def test_gauge(self) -> None:
         g = Gauge('gg', 'A gauge', registry=self.registry)
